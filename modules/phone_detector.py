@@ -28,7 +28,11 @@ class PhoneDetector:
         confidence: float = 0.25,
         model=None,
         classifier_path: Optional[str] = None,
+<<<<<<< HEAD
         classifier_threshold: float = 0.6,
+=======
+        classifier_threshold: float = 0.50,
+>>>>>>> 040bcec (Update phone detection and focus monitoring)
         classifier=None,
         use_classifier_if_available: bool = True,
     ) -> None:
@@ -289,7 +293,13 @@ class PhoneDetector:
         if not candidates and not person_proposals:
             return []
 
+<<<<<<< HEAD
         # A YOLO proposal alone is not reliable enough to report a phone.
+=======
+        # Require the phone/not-phone classifier to confirm both direct phone
+        # detections and person-class proposals. Raw YOLO class 67 detections
+        # alone can include computer mice and other small objects.
+>>>>>>> 040bcec (Update phone detection and focus monitoring)
         if not self.load_classifier():
 
             if not self._fallback_warning_shown:
@@ -304,11 +314,19 @@ class PhoneDetector:
 
             return []
 
+<<<<<<< HEAD
         # Class 67 candidates and person-class fallback boxes both go through
         # the phone CNN; the lower threshold favors recall for small phones.
         confirmed = []
 
         for candidate in candidates:
+=======
+        # CNN confirms both COCO phone proposals and plausible class-0 boxes,
+        # since the base detector can mistake a phone held close to camera for
+        # a person.
+        confirmed = []
+        for candidate in candidates + person_proposals:
+>>>>>>> 040bcec (Update phone detection and focus monitoring)
 
             crop = self._crop_candidate(
                 frame,
