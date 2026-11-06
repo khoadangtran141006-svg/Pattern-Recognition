@@ -148,9 +148,9 @@ class PhoneClassifier:
                 "label": label,
                 "confidence": probability,
                 "phone_probability": phone_probability,
-                "is_phone": (
-                    label == "PHONE" and phone_probability >= self.threshold
-                ),
+                # Use the calibrated phone probability directly. Requiring
+                # argmax PHONE as well made thresholds below 0.5 ineffective.
+                "is_phone": phone_probability >= self.threshold,
             }
 
         except Exception as error:

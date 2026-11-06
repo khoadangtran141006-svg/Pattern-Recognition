@@ -27,7 +27,7 @@ class PhoneDetector:
         confidence: float = 0.25,
         model=None,
         classifier_path: Optional[str] = None,
-        classifier_threshold: float = 0.50,
+        classifier_threshold: float = 0.35,
         classifier=None,
         use_classifier_if_available: bool = True,
     ) -> None:
@@ -167,7 +167,7 @@ class PhoneDetector:
     def _crop_candidate(
         frame,
         candidate,
-        padding: float = 0.12
+        padding: float = 0.20
     ):
         """Cắt vùng vật thể YOLO và thêm một ít vùng xung quanh."""
 
@@ -219,7 +219,7 @@ class PhoneDetector:
                 source=frame,
                 classes=[self.PHONE_CLASS_ID],
                 conf=self.confidence,
-                imgsz=416,
+                imgsz=640,
                 device="cpu",
                 verbose=False,
             )
