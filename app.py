@@ -80,7 +80,7 @@ class SystemMonitorApp:
         # Configuration
         # Phone objects are small in the camera view, so inspect more often
         # and at a larger resolution to retain detail for YOLO.
-        self.YOLO_EVERY_N_FRAMES = 2
+        self.YOLO_EVERY_N_FRAMES = 1
         self.YOLO_IMAGE_SIZE = 640
         self.VISION_EVERY_N_FRAMES = 4
 
@@ -88,9 +88,9 @@ class SystemMonitorApp:
         self.YOLO_CONFIDENCE = 0.25
 
         # Confidence rieng cho dien thoai
-        self.PHONE_CONFIDENCE = 0.05
-        self.YOLO_PREDICT_CONFIDENCE = 0.05
-        self.PHONE_CLASSIFIER_THRESHOLD = 0.35
+        self.PHONE_CONFIDENCE = 0.03
+        self.YOLO_PREDICT_CONFIDENCE = 0.03
+        self.PHONE_CLASSIFIER_THRESHOLD = 0.15
 
         # Modules
         self.face_detector = None

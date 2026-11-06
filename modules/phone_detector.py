@@ -20,6 +20,7 @@ class PhoneDetector:
     """
 
     PHONE_CLASS_ID = 67
+    PERSON_CLASS_ID = 0
 
     def __init__(
         self,
@@ -27,7 +28,7 @@ class PhoneDetector:
         confidence: float = 0.25,
         model=None,
         classifier_path: Optional[str] = None,
-        classifier_threshold: float = 0.35,
+        classifier_threshold: float = 0.6,
         classifier=None,
         use_classifier_if_available: bool = True,
     ) -> None:
@@ -163,6 +164,41 @@ class PhoneDetector:
 
         return candidates
 
+    def _person_phone_proposals(self, results, frame):
+        """Use compact YOLO person boxes as extra phone-classifier crops.
+
+        Phones held close to the camera are sometimes detected as a person.
+        Expanded crops recover the part of the phone that can fall outside the
+        imperfect person box.
+        """
+        height, width = frame.shape[:2]
+        frame_area = float(height * width)
+        proposals = []
+        if not isinstance(results, (list, tuple)):
+            results = [results]
+
+        for result in results:
+            boxes = getattr(result, "boxes", None)
+            if boxes is None:
+                continue
+            for box in boxes:
+                try:
+                    if int(box.cls[0].item()) != self.PERSON_CLASS_ID:
+                        continue
+                    confidence = float(box.conf[0].item())
+                    x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
+                    box_w, box_h = x2 - x1, y2 - y1
+                    area_ratio = (box_w * box_h) / frame_area
+                    aspect = box_w / max(1, box_h)
+                    if (confidence < 0.15 or box_w < 30 or box_h < 40
+                            or not 0.25 <= aspect <= 1.60
+                            or not 0.005 <= area_ratio <= 0.55):
+                        continue
+                    proposals.append((x1, y1, x2, y2, confidence))
+                except (AttributeError, IndexError, TypeError, ValueError):
+                    continue
+        return proposals
+
     @staticmethod
     def _crop_candidate(
         frame,
@@ -203,8 +239,30 @@ class PhoneDetector:
 
         return crop.copy()
 
+    @staticmethod
+    def _deduplicate(detections, iou_threshold: float = 0.50):
+        """Keep the strongest box when YOLO class proposals overlap."""
+        kept = []
+        for detection in sorted(detections, key=lambda item: item[4], reverse=True):
+            x1, y1, x2, y2, _ = detection
+            duplicate = False
+            for other in kept:
+                ox1, oy1, ox2, oy2, _ = other
+                ix1, iy1 = max(x1, ox1), max(y1, oy1)
+                ix2, iy2 = min(x2, ox2), min(y2, oy2)
+                intersection = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+                area_a = max(0, x2 - x1) * max(0, y2 - y1)
+                area_b = max(0, ox2 - ox1) * max(0, oy2 - oy1)
+                union = area_a + area_b - intersection
+                if union and intersection / union >= iou_threshold:
+                    duplicate = True
+                    break
+            if not duplicate:
+                kept.append(detection)
+        return kept
+
     def detect_phone(self, frame, results=None):
-        """Only return YOLO candidates confirmed by the trained phone CNN."""
+        """Return CNN-confirmed phones from phone and person-class proposals."""
 
         if frame is None or getattr(frame, "size", 0) == 0:
             return []
@@ -226,8 +284,9 @@ class PhoneDetector:
 
         # Bước 1: Lấy ứng viên điện thoại từ YOLO.
         candidates = self.parse_results(results)
+        person_proposals = self._person_phone_proposals(results, frame)
 
-        if not candidates:
+        if not candidates and not person_proposals:
             return []
 
         # A YOLO proposal alone is not reliable enough to report a phone.
@@ -245,7 +304,8 @@ class PhoneDetector:
 
             return []
 
-        # Bước 3: CNN xác minh từng ứng viên.
+        # Class 67 candidates and person-class fallback boxes both go through
+        # the phone CNN; the lower threshold favors recall for small phones.
         confirmed = []
 
         for candidate in candidates:
@@ -261,27 +321,48 @@ class PhoneDetector:
             prediction = self.classifier.predict(crop)
 
             if prediction is None:
+                continue
+
+            phone_probability = float(
+                prediction.get("phone_probability", 0.0)
+            )
+            if phone_probability < getattr(self.classifier, "threshold", 0.15):
+                continue
+
+            x1, y1, x2, y2, _ = candidate
+            confirmed.append((x1, y1, x2, y2, phone_probability))
+
+        # YOLO often boxes only a portion of a close phone as "person". Expand
+        # the crop substantially so the CNN sees the whole handset.
+        for candidate in person_proposals:
+            crop = self._crop_candidate(frame, candidate, padding=0.45)
+
+            if crop is None:
+                continue
+
+            prediction = self.classifier.predict(crop)
+
+            if prediction is None:
                 # CNN lỗi khi dự đoán thì không xác nhận
                 # vật thể là điện thoại.
                 continue
 
-            if not prediction.get("is_phone", False):
+            phone_probability = float(
+                prediction.get("phone_probability", 0.0)
+            )
+            if phone_probability < getattr(self.classifier, "threshold", 0.15):
                 continue
 
             x1, y1, x2, y2, _ = candidate
+            height, width = frame.shape[:2]
+            pad_x = int((x2 - x1) * 0.45)
+            pad_y = int((y2 - y1) * 0.45)
+            confirmed.append((
+                max(0, x1 - pad_x),
+                max(0, y1 - pad_y),
+                min(width, x2 + pad_x),
+                min(height, y2 + pad_y),
+                phone_probability,
+            ))
 
-            cnn_confidence = float(
-                prediction.get("phone_probability", 0.0)
-            )
-
-            confirmed.append(
-                (
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    cnn_confidence
-                )
-            )
-
-        return confirmed
+        return self._deduplicate(confirmed)

@@ -1,8 +1,10 @@
 # HỆ THỐNG GIÁM SÁT MỨC ĐỘ TẬP TRUNG CỦA SINH VIÊN SỬ DỤNG THỊ GIÁC MÁY TÍNH
 
 > Đồ án môn học **Phân tích và Nhận dạng mẫu** - **Nhóm 01** - **Học kỳ 1 2026/2027**  
-> Giảng viên hướng dẫn -  Nguyễn Thanh Phước
-> Khoa Công nghệ Thông tin – Trường Đại học Sài Gòn
+
+> Giảng viên hướng dẫn -  **Nguyễn Thanh Phước**
+
+> Khoa Công nghệ Thông tin – **Trường Đại học Sài Gòn**
 
 ---
 
