@@ -22,6 +22,13 @@ class PhoneDetector:
     PHONE_CLASS_ID = 67
     PERSON_CLASS_ID = 0
 
+    # YOLO tu tin cao (class 67) duoc chap nhan ngay, CNN chi co quyen phu
+    # quyet khi no that su chac day khong phai dien thoai. Cach nay giup bat
+    # dien thoai ngay khi vua vao khung hinh du CNN (huan luyen it anh) con
+    # do du.
+    STRONG_YOLO_CONFIDENCE = 0.45
+    CNN_VETO_PROBABILITY = 0.20
+
     def __init__(
         self,
         model_path: Optional[str] = None,
@@ -315,6 +322,7 @@ class PhoneDetector:
         # since the base detector can mistake a phone held close to camera for
         # a person.
         confirmed = []
+        direct_candidates = set(candidates)
         for candidate in candidates + person_proposals:
 
             crop = self._crop_candidate(
@@ -333,10 +341,19 @@ class PhoneDetector:
             phone_probability = float(
                 prediction.get("phone_probability", 0.0)
             )
-            if phone_probability < getattr(self.classifier, "threshold", 0.15):
+            threshold = getattr(self.classifier, "threshold", 0.15)
+            x1, y1, x2, y2, yolo_conf = candidate
+
+            cnn_accepts = phone_probability >= threshold
+            yolo_accepts = (
+                candidate in direct_candidates
+                and yolo_conf >= self.STRONG_YOLO_CONFIDENCE
+                and phone_probability >= self.CNN_VETO_PROBABILITY
+            )
+
+            if not (cnn_accepts or yolo_accepts):
                 continue
 
-            x1, y1, x2, y2, _ = candidate
             confirmed.append((x1, y1, x2, y2, phone_probability))
 
         # YOLO often boxes only a portion of a close phone as "person". Expand

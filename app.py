@@ -12,6 +12,7 @@ from ultralytics import YOLO
 
 from modules.face_detector import FaceDetector
 from modules.phone_detector import PhoneDetector
+from modules.phone_tracker import PhoneTracker
 from modules.gaze_tracker import GazeTracker
 from modules.head_pose import HeadPose as HeadPoseEstimator
 from modules.pattern_classifier import FocusAnalyzer
@@ -88,10 +89,6 @@ class SystemMonitorApp:
         self.YOLO_CONFIDENCE = 0.25
 
         # Confidence rieng cho dien thoai
-
-        self.PHONE_CONFIDENCE = 0.03
-        self.YOLO_PREDICT_CONFIDENCE = 0.03
-        self.PHONE_CLASSIFIER_THRESHOLD = 0.15
 
         self.PHONE_CONFIDENCE = 0.05
         self.YOLO_PREDICT_CONFIDENCE = 0.05
@@ -233,6 +230,9 @@ class SystemMonitorApp:
         )
         self.phone_detector.load_classifier()
 
+        # Giu ket qua dien thoai on dinh (vao nhanh, ra cham 1.5s)
+        self.phone_tracker = PhoneTracker(hold_seconds=1.5)
+
         self.logger.info("Shared YOLOv8 model loaded.")
 
         # Open camera
@@ -347,6 +347,7 @@ class SystemMonitorApp:
                     frame,
                     results=results
                 )
+                phones = self.phone_tracker.update(phones)
 
                 with self.detection_lock:
 

@@ -1,0 +1,279 @@
+diff --git a/app.py b/app.py
+index 8a94e3e..df7731d 100644
+--- a/app.py
++++ b/app.py
+@@ -12,6 +12,7 @@ from ultralytics import YOLO
+ 
+ from modules.face_detector import FaceDetector
+ from modules.phone_detector import PhoneDetector
++from modules.phone_tracker import PhoneTracker
+ from modules.gaze_tracker import GazeTracker
+ from modules.head_pose import HeadPose as HeadPoseEstimator
+ from modules.pattern_classifier import FocusAnalyzer
+@@ -89,10 +90,6 @@ class SystemMonitorApp:
+ 
+         # Confidence rieng cho dien thoai
+ 
+-        self.PHONE_CONFIDENCE = 0.03
+-        self.YOLO_PREDICT_CONFIDENCE = 0.03
+-        self.PHONE_CLASSIFIER_THRESHOLD = 0.15
+-
+         self.PHONE_CONFIDENCE = 0.05
+         self.YOLO_PREDICT_CONFIDENCE = 0.05
+         self.PHONE_CLASSIFIER_THRESHOLD = 0.50
+@@ -233,6 +230,9 @@ class SystemMonitorApp:
+         )
+         self.phone_detector.load_classifier()
+ 
++        # Giu ket qua dien thoai on dinh (vao nhanh, ra cham 1.5s)
++        self.phone_tracker = PhoneTracker(hold_seconds=1.5)
++
+         self.logger.info("Shared YOLOv8 model loaded.")
+ 
+         # Open camera
+@@ -347,6 +347,7 @@ class SystemMonitorApp:
+                     frame,
+                     results=results
+                 )
++                phones = self.phone_tracker.update(phones)
+ 
+                 with self.detection_lock:
+ 
+diff --git a/debug_phone.py b/debug_phone.py
+new file mode 100644
+index 0000000..2526dd9
+--- /dev/null
++++ b/debug_phone.py
+@@ -0,0 +1,56 @@
++"""Cong cu chan doan: xem tung tang loc cua nhan dien dien thoai.
++
++Chay:  python debug_phone.py      (nhan Q de thoat)
++
++Moi khung hinh in ra: YOLO co thay vat the nao khong, do tin cay cua YOLO,
++va xac suat CNN. Tu do biet minh bi mat o tang nao (YOLO khong thay /
++CNN tu choi).
++"""
++import cv2
++from pathlib import Path
++from ultralytics import YOLO
++
++from modules.phone_classifier import PhoneClassifier
++from modules.phone_detector import PhoneDetector
++
++root = Path(__file__).resolve().parent
++model = YOLO(str(root / "yolov8n.pt"))
++detector = PhoneDetector(model=model, confidence=0.05)
++classifier = detector.classifier
++classifier.load_model()
++
++cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
++n = 0
++while True:
++    ok, frame = cap.read()
++    if not ok:
++        break
++    n += 1
++    results = model.predict(frame, classes=[0, 67], conf=0.05,
++                            imgsz=640, device="cpu", verbose=False)
++    phones = detector.parse_results(results)
++    persons = detector._person_phone_proposals(results, frame)
++
++    lines = []
++    for tag, boxes, pad in (("PHONE-YOLO", phones, 0.20),
++                            ("PERSON-BOX", persons, 0.45)):
++        for b in boxes:
++            crop = detector._crop_candidate(frame, b, padding=pad)
++            pred = classifier.predict(crop) if crop is not None else None
++            p = pred["phone_probability"] if pred else -1
++            lines.append(f"{tag} yolo={b[4]:.2f} cnn={p:.2f}")
++            x1, y1, x2, y2 = b[:4]
++            color = (0, 255, 0) if tag == "PHONE-YOLO" else (255, 128, 0)
++            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
++    if not phones:
++        lines.append("YOLO khong thay class cell phone nao")
++    if n % 5 == 0:
++        print(" | ".join(lines))
++    for i, t in enumerate(lines):
++        cv2.putText(frame, t, (10, 25 + 22 * i),
++                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
++    cv2.imshow("debug_phone", frame)
++    if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
++        break
++cap.release()
++cv2.destroyAllWindows()
+diff --git a/modules/phone_detector.py b/modules/phone_detector.py
+index 4ba0394..df103f7 100644
+--- a/modules/phone_detector.py
++++ b/modules/phone_detector.py
+@@ -22,6 +22,13 @@ class PhoneDetector:
+     PHONE_CLASS_ID = 67
+     PERSON_CLASS_ID = 0
+ 
++    # YOLO tu tin cao (class 67) duoc chap nhan ngay, CNN chi co quyen phu
++    # quyet khi no that su chac day khong phai dien thoai. Cach nay giup bat
++    # dien thoai ngay khi vua vao khung hinh du CNN (huan luyen it anh) con
++    # do du.
++    STRONG_YOLO_CONFIDENCE = 0.45
++    CNN_VETO_PROBABILITY = 0.20
++
+     def __init__(
+         self,
+         model_path: Optional[str] = None,
+@@ -315,6 +322,7 @@ class PhoneDetector:
+         # since the base detector can mistake a phone held close to camera for
+         # a person.
+         confirmed = []
++        direct_candidates = set(candidates)
+         for candidate in candidates + person_proposals:
+ 
+             crop = self._crop_candidate(
+@@ -333,10 +341,19 @@ class PhoneDetector:
+             phone_probability = float(
+                 prediction.get("phone_probability", 0.0)
+             )
+-            if phone_probability < getattr(self.classifier, "threshold", 0.15):
++            threshold = getattr(self.classifier, "threshold", 0.15)
++            x1, y1, x2, y2, yolo_conf = candidate
++
++            cnn_accepts = phone_probability >= threshold
++            yolo_accepts = (
++                candidate in direct_candidates
++                and yolo_conf >= self.STRONG_YOLO_CONFIDENCE
++                and phone_probability >= self.CNN_VETO_PROBABILITY
++            )
++
++            if not (cnn_accepts or yolo_accepts):
+                 continue
+ 
+-            x1, y1, x2, y2, _ = candidate
+             confirmed.append((x1, y1, x2, y2, phone_probability))
+ 
+         # YOLO often boxes only a portion of a close phone as "person". Expand
+diff --git a/modules/phone_tracker.py b/modules/phone_tracker.py
+new file mode 100644
+index 0000000..c901e2e
+--- /dev/null
++++ b/modules/phone_tracker.py
+@@ -0,0 +1,51 @@
++import time
++from typing import Callable, List, Optional, Tuple
++
++Detection = Tuple[int, int, int, int, float]
++
++
++class PhoneTracker:
++    """Giu ket qua dien thoai on dinh theo thoi gian (hysteresis).
++
++    - Vao nhanh: chi can 1 lan phat hien la hien ngay (nhay khi vua dua vao).
++    - Ra cham: khi mat vai frame, van giu lan phat hien cuoi trong
++      `hold_seconds` roi moi coi la het dien thoai. Nhờ vậy thanh trang thai
++      khong nhay Detected/None va moi lan cam dien thoai chi tinh 1 vi pham.
++    """
++
++    def __init__(
++        self,
++        hold_seconds: float = 1.5,
++        clock: Callable[[], float] = time.monotonic,
++    ) -> None:
++        self.hold_seconds = float(hold_seconds)
++        self._clock = clock
++        self._last: List[Detection] = []
++        self._last_seen: Optional[float] = None
++
++    def update(
++        self,
++        detections: List[Detection],
++        now: Optional[float] = None,
++    ) -> List[Detection]:
++        now = self._clock() if now is None else now
++
++        if detections:
++            self._last = list(detections)
++            self._last_seen = now
++            return list(detections)
++
++        if (
++            self._last
++            and self._last_seen is not None
++            and now - self._last_seen <= self.hold_seconds
++        ):
++            return list(self._last)
++
++        self._last = []
++        self._last_seen = None
++        return []
++
++    def reset(self) -> None:
++        self._last = []
++        self._last_seen = None
+diff --git a/tests/test_phone_detector.py b/tests/test_phone_detector.py
+index 29aa959..d7ccd17 100644
+--- a/tests/test_phone_detector.py
++++ b/tests/test_phone_detector.py
+@@ -81,6 +81,28 @@ class PhoneDetectorTests(unittest.TestCase):
+         self.assertEqual(detections, [])
+         self.assertEqual(classifier.predict_calls, 1)
+ 
++    def test_strong_yolo_accepted_when_cnn_is_only_undecided(self):
++        # YOLO 0.95, CNN 0.30 (duoi nguong 0.50 nhung khong phu quyet)
++        classifier = FakeClassifier(
++            ready=True,
++            prediction={"is_phone": False, "phone_probability": 0.30},
++        )
++        detector = PhoneDetector(classifier=classifier)
++
++        detections = detector.detect_phone(self.frame, results=self.results)
++
++        self.assertEqual(detections, [(10, 10, 50, 60, 0.30)])
++
++    def test_weak_yolo_still_needs_cnn_threshold(self):
++        weak = [SimpleNamespace(boxes=[FakeBox(confidence=0.20)])]
++        classifier = FakeClassifier(
++            ready=True,
++            prediction={"is_phone": False, "phone_probability": 0.30},
++        )
++        detector = PhoneDetector(classifier=classifier)
++
++        self.assertEqual(detector.detect_phone(self.frame, results=weak), [])
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/tests/test_phone_tracker.py b/tests/test_phone_tracker.py
+new file mode 100644
+index 0000000..aea55d3
+--- /dev/null
++++ b/tests/test_phone_tracker.py
+@@ -0,0 +1,32 @@
++import unittest
++
++from modules.phone_tracker import PhoneTracker
++
++BOX = [(10, 10, 50, 90, 0.8)]
++
++
++class PhoneTrackerTest(unittest.TestCase):
++    def test_enters_on_first_hit(self):
++        tracker = PhoneTracker(hold_seconds=1.5)
++        self.assertEqual(tracker.update(BOX, now=0.0), BOX)
++
++    def test_holds_after_short_miss(self):
++        tracker = PhoneTracker(hold_seconds=1.5)
++        tracker.update(BOX, now=0.0)
++        self.assertEqual(tracker.update([], now=1.0), BOX)
++
++    def test_releases_after_hold_expires(self):
++        tracker = PhoneTracker(hold_seconds=1.5)
++        tracker.update(BOX, now=0.0)
++        self.assertEqual(tracker.update([], now=1.6), [])
++        self.assertEqual(tracker.update([], now=1.7), [])
++
++    def test_new_hit_refreshes_hold(self):
++        tracker = PhoneTracker(hold_seconds=1.5)
++        tracker.update(BOX, now=0.0)
++        tracker.update(BOX, now=1.4)
++        self.assertEqual(tracker.update([], now=2.5), BOX)
++
++
++if __name__ == "__main__":
++    unittest.main()

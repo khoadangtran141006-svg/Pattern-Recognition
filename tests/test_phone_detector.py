@@ -81,6 +81,28 @@ class PhoneDetectorTests(unittest.TestCase):
         self.assertEqual(detections, [])
         self.assertEqual(classifier.predict_calls, 1)
 
+    def test_strong_yolo_accepted_when_cnn_is_only_undecided(self):
+        # YOLO 0.95, CNN 0.30 (duoi nguong 0.50 nhung khong phu quyet)
+        classifier = FakeClassifier(
+            ready=True,
+            prediction={"is_phone": False, "phone_probability": 0.30},
+        )
+        detector = PhoneDetector(classifier=classifier)
+
+        detections = detector.detect_phone(self.frame, results=self.results)
+
+        self.assertEqual(detections, [(10, 10, 50, 60, 0.30)])
+
+    def test_weak_yolo_still_needs_cnn_threshold(self):
+        weak = [SimpleNamespace(boxes=[FakeBox(confidence=0.20)])]
+        classifier = FakeClassifier(
+            ready=True,
+            prediction={"is_phone": False, "phone_probability": 0.30},
+        )
+        detector = PhoneDetector(classifier=classifier)
+
+        self.assertEqual(detector.detect_phone(self.frame, results=weak), [])
+
 
 if __name__ == "__main__":
     unittest.main()
