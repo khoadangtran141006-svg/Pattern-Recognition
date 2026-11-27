@@ -88,15 +88,15 @@ class SystemMonitorApp:
         self.YOLO_CONFIDENCE = 0.25
 
         # Confidence rieng cho dien thoai
-<<<<<<< HEAD
+
         self.PHONE_CONFIDENCE = 0.03
         self.YOLO_PREDICT_CONFIDENCE = 0.03
         self.PHONE_CLASSIFIER_THRESHOLD = 0.15
-=======
+
         self.PHONE_CONFIDENCE = 0.05
         self.YOLO_PREDICT_CONFIDENCE = 0.05
         self.PHONE_CLASSIFIER_THRESHOLD = 0.50
->>>>>>> 040bcec (Update phone detection and focus monitoring)
+
 
         # Modules
         self.face_detector = None
